@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BetterMebis
 // @namespace    http://tampermonkey.net/
-// @version      1.1.0
+// @version      1.2.0
 // @description  try to take over the world!
 // @author       You
 // @match        https://lernplattform.bycs.de/*
@@ -413,7 +413,7 @@
             setUI(false);                       // Steuerung ausblenden, nur kleines Badge oben
             clearTimeout(hideTimer);
             badge.style.opacity = '1';
-            if (navigator.vibrate) navigator.vibrate(15);
+            if (W.navigator.vibrate) W.navigator.vibrate(15);
           }
         }, 450)
       };
@@ -539,7 +539,11 @@
       video.load();                                 // Download/Stream wirklich beenden
       overlay.remove();
       D.documentElement.style.overflow = prevOverflow;
-      if (silent !== true && W.history.state && W.history.state.betterMebis) W.history.back();
+      if (targetWin) {
+        try { W.close(); } catch (_) {}
+      } else if (silent !== true && W.history.state && W.history.state.betterMebis) {
+        W.history.back();
+      }
     }
     closeBtn.addEventListener('click', () => closePlayer());
     overlay._cleanup = closePlayer;
@@ -1553,24 +1557,47 @@ function onInitHtml(){
 // VIDEO IN EINEM NEUEN TAB ÖFFNEN (wie der PDF-Export, mit Custom-Player)
 // -----------------------------------------------------------------------
 function openVideoInNewTab(videoUrl, titleText) {
-  const win = window.open('', '_blank');
-  if (!win) return;
+  let win = null;
+  try { win = window.open('', '_blank'); } catch (_) {}
+  if (!win) {
+    openCenteredVideoPlayer(videoUrl, titleText);
+    return;
+  }
+  const fallback = (err) => {
+    if (err) console.error('BetterMebis: Player im neuen Tab fehlgeschlagen:', err);
+    try { win.close(); } catch (_) {}
+    try { openCenteredVideoPlayer(videoUrl, titleText); }
+    catch (e) { console.error('BetterMebis: Player-Fallback fehlgeschlagen:', e); }
+  };
   try {
+    const titleName = ((titleText || '').trim()).replace(/\s+/g, ' ') ||
+      fileNameFromUrl(videoUrl).replace(/\.mp4$/i, '') || 'Video';
+    try { win.document.title = titleName; } catch (_) {}
     // Player-Styles in den neuen Tab kopieren
     if (!win.document.getElementById(STYLE_ID)) {
       const st = document.getElementById(STYLE_ID);
-      if (st && win.document.head) win.document.head.appendChild(st.cloneNode(true));
+      const head = win.document.head || win.document.documentElement;
+      if (st && head) head.appendChild(st.cloneNode(true));
     }
+    let tries = 0;
     const inject = () => {
+      if (win.closed) return;
       try {
-        if (win.document && win.document.body) {
-          openCenteredVideoPlayer(videoUrl, titleText, win);
+        if (!win.document || !win.document.body) {
+          if (tries++ < 60) setTimeout(inject, 50);
+          else fallback();
+          return;
         }
-      } catch (_) {}
+        openCenteredVideoPlayer(videoUrl, titleText, win);
+      } catch (err) {
+        fallback(err);
+      }
     };
     if (win.document.readyState === 'complete' || win.document.readyState === 'interactive') inject();
     else win.addEventListener('load', inject);
-  } catch (_) {}
+  } catch (err) {
+    fallback(err);
+  }
 }
 // -----------------------------------------------------------------------
 // ALLE 100ms NACH .MP4-LINKS SUCHEN UND MIT DEM PLAYER VERKNÜPFEN
